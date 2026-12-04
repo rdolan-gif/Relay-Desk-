@@ -154,4 +154,43 @@ describe('Gmail API provider (owner O-2)', () => {
       await expect(b.p.fetchNew(box('100'))).rejects.toThrow(/429/);
     });
   });
+
+  describe('after a long stall (Gmail no longer has the history)', () => {
+    function expired() {
+      const { http, calls } = fakeGoogle();
+      const lists: string[] = [];
+      const fetcher = (async (url: string | URL, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes('/history?')) return new Response(JSON.stringify({ error: 'gone' }), { status: 404 });
+        if (u.includes('/messages?')) {
+          lists.push(u);
+          const second = u.includes('pageToken=p2');
+          // Gmail lists newest first.
+          const body = second ? { messages: [{ id: 'm1' }] } : { messages: [{ id: 'm2' }], nextPageToken: 'p2' };
+          return new Response(JSON.stringify(body), { status: 200 });
+        }
+        return http(url, init);
+      }) as typeof fetch;
+      return { p: new GmailProvider(() => ({ clientId: 'c', clientSecret: 's' }), fetcher), lists, calls };
+    }
+
+    it('re-reads the inbox from `since`, every page, oldest first, then starts from now', async () => {
+      const e = expired();
+      const since = new Date('2026-11-23T11:53:00Z');
+      const res = await e.p.fetchNew(box('50'), { since });
+      const q = new URL(e.lists[0]!).searchParams.get('q');
+      expect(q).toBe(`in:inbox after:${Math.floor(since.getTime() / 1000)}`);
+      expect(e.lists).toHaveLength(2);
+      expect(res.messages.map((m) => m.providerId)).toEqual(['m1', 'm2']);
+      expect(res.cursor).toBe('100');
+    });
+
+    it('with nothing imported yet, it re-reads the last day', async () => {
+      const e = expired();
+      const before = Math.floor(Date.now() / 1000) - 86_400;
+      await e.p.fetchNew(box('50'));
+      const after = Number(/after:(\d+)/.exec(new URL(e.lists[0]!).searchParams.get('q')!)![1]);
+      expect(Math.abs(after - before)).toBeLessThan(5);
+    });
+  });
 });

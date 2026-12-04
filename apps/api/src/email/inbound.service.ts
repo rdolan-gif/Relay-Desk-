@@ -126,7 +126,13 @@ export class InboundService {
   private async syncMailboxOnce(queueId: string): Promise<InboundOutcome[]> {
     const box = await this.mailboxes.find(queueId);
     try {
+      const [last] = await this.db
+        .select({ at: sql<string | null>`max(${inboundLog.createdAt})` })
+        .from(inboundLog)
+        .where(eq(inboundLog.queueId, box.id));
       const res = await this.providers[box.provider].fetchNew(this.mailboxes.ref(box), {
+        // A day's overlap: the inbound log skips anything already imported.
+        since: last?.at ? new Date(new Date(last.at).getTime() - 86_400_000) : undefined,
         known: async (ids) => {
           const seen = new Set<string>();
           for (let i = 0; i < ids.length; i += 500) {

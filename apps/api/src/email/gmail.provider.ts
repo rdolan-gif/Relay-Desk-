@@ -49,14 +49,25 @@ export class GmailProvider implements MailProvider {
         pageToken = page.nextPageToken;
       } while (pageToken);
     } catch (err) {
-      // An expired history id (404): fall back to the last day of inbox mail; the
-      // inbound log de-duplicates anything already processed.
+      // An expired history id (404): Gmail keeps its change history for about a week, so this
+      // happens after a long stall. Fall back to every inbox email since `since` (the last email
+      // imported, less a day; else the last day), oldest first; the inbound log de-duplicates
+      // anything already processed, and `max` below spreads the download over several polls.
       if (!(err instanceof GmailError) || err.status !== 404) throw err;
-      const list = await this.json<{ messages?: { id: string }[] }>(
-        `${API}/messages?${new URLSearchParams({ q: 'in:inbox newer_than:1d', maxResults: '200' })}`,
-        token,
-      );
-      ids.push(...(list.messages ?? []).map((m) => m.id));
+      const after = Math.floor((opts.since?.getTime() ?? Date.now() - 86_400_000) / 1000);
+      const listed: string[] = [];
+      let page: string | undefined;
+      do {
+        const q = new URLSearchParams({ q: `in:inbox after:${after}`, maxResults: '500' });
+        if (page) q.set('pageToken', page);
+        const list = await this.json<{ messages?: { id: string }[]; nextPageToken?: string }>(
+          `${API}/messages?${q}`,
+          token,
+        );
+        listed.push(...(list.messages ?? []).map((m) => m.id));
+        page = list.nextPageToken;
+      } while (page && listed.length < 5000);
+      ids.push(...listed.reverse());
       cursor = (await this.json<{ historyId: string }>(`${API}/profile`, token)).historyId;
     }
     // Catching up on a big backlog (2026-11-24: support@ fell behind and every poll tried to download
