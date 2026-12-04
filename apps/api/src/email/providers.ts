@@ -30,6 +30,8 @@ export interface FetchOptions {
   known?: (ids: string[]) => Promise<Set<string>>;
   /** Most messages to download in one poll; the rest wait for the next poll. */
   max?: number;
+  /** If the provider lost track of where it was, re-read the inbox from this time. */
+  since?: Date;
 }
 
 /** One way of reading and sending mail for a mailbox (Gmail API, or a stand-in for tests). */
